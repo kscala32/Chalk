@@ -1,0 +1,1 @@
+{"agent": "lead", "maxTokens": 1500, "task": "Review the supplied Electron shell for a concrete Milestone0 regression. Return summary only, files [] and commands []."}

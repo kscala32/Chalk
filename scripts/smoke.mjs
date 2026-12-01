@@ -1,0 +1,128 @@
+import { _electron as electron } from '@playwright/test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+const root = process.cwd();
+const executable = path.join(root, 'out/Visual Workspace-darwin-arm64/Visual Workspace.app/Contents/MacOS/Visual Workspace');
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'visual-workspace-smoke-'));
+const env = { ...process.env, VISUAL_WORKSPACE_TEST: '1', PATH: '/usr/bin:/bin' };
+delete env.ELECTRON_RUN_AS_NODE;
+const report = { executable, artifacts: directory, checks: [], errors: [], network: [] };
+const app = await electron.launch({ executablePath: executable, cwd: directory, env });
+const page = await app.firstWindow();
+page.on('pageerror', error => { report.errors.push(error.message); console.log('PAGE ERROR', error.message); });
+page.on('console', message => { if (message.type() === 'error') console.log('CONSOLE', message.text().slice(0, 300)); });
+page.on('request', request => report.network.push(request.url()));
+const check = name => { report.checks.push(name); console.log('PASS', name); };
+const scene = () => page.evaluate(() => window.spike.getScene());
+const pause = () => page.waitForTimeout(200);
+const semantic = elements => elements.map(e => {
+ const value = Object.fromEntries(['id','type','x','y','width','height','points','startBinding','endBinding','frameId','containerId','boundElements','text','name'].filter(k => e[k] !== undefined).map(k => [k,structuredClone(e[k])]));
+ // The SDK normalizes elbow anchor coordinates by hundredths of a scene pixel.
+ for (const key of ['x','y','width','height']) value[key] = Math.round(value[key] * 10) / 10;
+ if (value.points) value.points = value.points.map(point => point.map(n => (Math.round(n * 10) / 10 || 0)));
+ if (value.boundElements) value.boundElements.sort((a,b) => a.id.localeCompare(b.id));
+ return value;
+}).sort((a,b) => a.id.localeCompare(b.id));
+try {
+ await page.waitForFunction(() => !!window.spike, { timeout: 60000 });
+ await page.context().setOffline(true);
+ check('Packaged app launches outside repo with Node absent from PATH and network offline');
+ await page.getByRole('button', { name: 'Pilot flow', exact: true }).click();
+ await pause();
+ let baseline = await scene();
+ for (const id of ['sku','range','preview','duplicates','confirm','result','bulk-frame','discount-note']) assert(baseline.some(e => e.id === id), id);
+ assert.equal(baseline.filter(e => e.type === 'arrow').length, 5);
+ const ids = new Set(baseline.map(e => e.id));
+ for (const arrow of baseline.filter(e => e.type === 'arrow')) { assert(ids.has(arrow.startBinding.elementId)); assert(ids.has(arrow.endBinding.elementId)); }
+ assert.equal(baseline.find(e => e.id === 'sku').frameId, 'bulk-frame');
+ check('Pilot has six nodes, five anchored labeled arrows, note and frame');
+ await page.evaluate(() => window.spike.setView(.7, -35, 60));
+ const view = await page.evaluate(() => window.spike.getAppState());
+ assert.equal(view.zoom.value, .7);
+ await page.locator('.canvas').click({ position: { x: 600, y: 600 } });
+ await page.mouse.move(600, 400);
+ await page.keyboard.down('Space'); await page.mouse.down(); await page.mouse.move(650, 430, { steps: 5 }); await page.mouse.up(); await page.keyboard.up('Space');
+ await pause();
+ const panned = await page.evaluate(() => window.spike.getAppState());
+ assert(panned.scrollX !== view.scrollX || panned.scrollY !== view.scrollY);
+ check('Space-drag pans at non-default zoom');
+ await page.keyboard.down('Control'); await page.mouse.wheel(0, -100); await page.keyboard.up('Control'); await pause();
+ const zoomed = await page.evaluate(() => window.spike.getAppState());
+ assert.notEqual(zoomed.zoom.value, panned.zoom.value);
+ check('Trackpad pinch-style control-wheel zoom changes canvas zoom');
+ await page.mouse.wheel(50,40); await pause();
+ const wheeled=await page.evaluate(()=>window.spike.getAppState());
+ assert(wheeled.scrollX!==zoomed.scrollX || wheeled.scrollY!==zoomed.scrollY);
+ check('Two-finger-style wheel input pans the canvas');
+ await page.evaluate(() => window.spike.setView(.7, -35, 60));
+ const point = await page.evaluate(() => {
+   const e = window.spike.getScene().find(e => e.id === 'duplicates');
+   const state = window.spike.getAppState();
+   const rect = document.querySelector('.canvas').getBoundingClientRect();
+   return { x: rect.x + (e.x + e.width/2 + state.scrollX) * state.zoom.value, y: rect.y + (e.y + 20 + state.scrollY) * state.zoom.value };
+ });
+ await page.mouse.move(point.x,point.y); await page.mouse.down(); await page.mouse.move(point.x+35,point.y+42,{steps:8}); await page.mouse.up(); await pause();
+ const dragged = await scene();
+ assert.notEqual(dragged.find(e=>e.id==='duplicates').y,baseline.find(e=>e.id==='duplicates').y);
+ for (const id of ['flow-2','flow-3']) {
+   const arrow=dragged.find(e=>e.id===id);
+   assert([arrow.startBinding.elementId,arrow.endBinding.elementId].includes('duplicates'));
+   assert.notDeepEqual(semantic([arrow]),semantic([baseline.find(e=>e.id===id)]));
+ }
+ check('Dragging the decision node at 70% zoom reroutes both attached arrows');
+ await page.keyboard.press('Meta+z'); await pause();
+ assert.deepEqual(semantic(await scene()),semantic(baseline));
+ baseline=await scene();
+ await page.getByRole('button', { name: 'Apply fixture', exact: true }).click();
+ await pause();
+ const applied = await scene();
+ assert(applied.some(e => e.id === 'duplicate-branch'));
+ assert.equal(applied.find(e => e.id === 'duplicates').y, baseline.find(e => e.id === 'duplicates').y + 100);
+ for (const id of ['sku','range','preview','confirm','result','discount-note']) assert.deepEqual(applied.find(e => e.id === id), baseline.find(e => e.id === id));
+ for (const arrow of applied.filter(e => e.type === 'arrow')) { assert(applied.some(e => e.id === arrow.startBinding?.elementId)); assert(applied.some(e => e.id === arrow.endBinding?.elementId)); }
+ if (await fs.stat(path.join(root,'scripts/qwen-fixture-check.mjs')).catch(() => null)) { const { checkFixture } = await import('./qwen-fixture-check.mjs'); checkFixture(baseline, applied); }
+ check('Fixture adds duplicate branch/questions, moves connected node, preserves unselected objects/bindings');
+ await page.locator('.canvas').click({ position: { x: 600, y: 600 } });
+ await page.keyboard.press('Meta+z'); await pause();
+ await fs.writeFile(path.join(root,'agents/runs/scene-debug.json'),JSON.stringify({baseline,applied,undone:await scene()},null,2));
+ assert.deepEqual(semantic(await scene()), semantic(baseline));
+ check('One undo restores existing geometry and removes every fixture addition');
+ await page.keyboard.press('Meta+Shift+z'); await pause();
+ assert.deepEqual(semantic(await scene()), semantic(applied));
+ check('One redo restores the complete fixture');
+ const documentPath = path.join(directory, 'pilot.visualboard');
+ await page.evaluate(file => window.spike.save(file), documentPath);
+ const saved = JSON.parse(await fs.readFile(documentPath,'utf8'));
+ assert.equal(saved.formatVersion,1);
+ await page.evaluate(() => window.spike.loadPilot());
+ await page.evaluate(file => window.spike.open(file), documentPath);
+ await pause();
+ assert.deepEqual(semantic(await scene()), semantic(applied));
+ check('Save/reopen preserves IDs, frames, text, bindings and moved geometry');
+ const pngPath = path.join(directory, 'pilot.png');
+ await page.evaluate(file => window.spike.exportPNG(file), pngPath);
+ const png = await fs.readFile(pngPath);
+ assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a'); assert(png.length > 5000);
+ check('Offline PNG export has valid signature and image content');
+ const badPath = path.join(directory,'newer.visualboard');
+ const bad = JSON.stringify({formatVersion:999, elements:[]}); await fs.writeFile(badPath,bad);
+ await assert.rejects(page.evaluate(file => window.spike.open(file),badPath));
+ assert.equal(await fs.readFile(badPath,'utf8'),bad);
+ assert.deepEqual(semantic(await scene()), semantic(applied));
+ check('Newer-format source and live scene survive failed open');
+ const security = await app.evaluate(({ BrowserWindow }) => { const w=BrowserWindow.getAllWindows()[0];const p=w.webContents.getLastWebPreferences();return {sandbox:p.sandbox,contextIsolation:p.contextIsolation,nodeIntegration:p.nodeIntegration}; });
+ assert.deepEqual(security,{sandbox:true,contextIsolation:true,nodeIntegration:false});
+ check('Packaged renderer is sandboxed and context isolated');
+ const fonts = await page.evaluate(() => Array.from(document.fonts).map(f => ({family:f.family,status:f.status})));
+ report.fonts = fonts;
+ const bundled = await page.evaluate(async () => { const font = Array.from(document.fonts).find(f => f.family === 'Excalifont'); if (!font) return false; await font.load(); return font.status === 'loaded'; });
+ assert(bundled);
+ assert(report.network.filter(url => /^https?:/.test(url)).length === 0);
+ check('Bundled canvas font loads offline with no HTTP requests');
+ await page.screenshot({ path: path.join(root,'agents/runs/spike.png') });
+ assert.equal(report.errors.length,0);
+ report.passed = true;
+} catch(error) { report.passed=false;report.failure=error.stack;console.error(error);process.exitCode=1;await page.screenshot({path:path.join(root,'agents/runs/failure.png')}).catch(()=>{}); }
+finally { await fs.writeFile(path.join(root,'agents/runs/smoke.json'),JSON.stringify(report,null,2));await app.close(); }

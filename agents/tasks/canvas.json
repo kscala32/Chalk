@@ -1,0 +1,1 @@
+{"agent": "canvas", "maxTokens": 1500, "task": "Review the supplied canvas adapter for a concrete Milestone0 regression. Return summary only, files [] and commands []."}

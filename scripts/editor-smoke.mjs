@@ -1,0 +1,63 @@
+import { _electron as electron } from '@playwright/test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+const root=process.cwd();const directory=await fs.mkdtemp(path.join(os.tmpdir(),'visual-editor-'));
+const env={...process.env,VISUAL_WORKSPACE_TEST:'1',VISUAL_WORKSPACE_DATA:directory,PATH:'/usr/bin:/bin'};delete env.ELECTRON_RUN_AS_NODE;
+const app=await electron.launch({executablePath:path.resolve('out/Visual Workspace-darwin-arm64/Visual Workspace.app/Contents/MacOS/Visual Workspace'),env});
+const report={checks:[],errors:[]};const check=name=>{report.checks.push(name);console.log('PASS',name);};
+let page;
+try {
+ page=await app.firstWindow();page.on('pageerror',e=>report.errors.push(e.message));await page.waitForFunction(()=>window.spike?.isReady());await page.context().setOffline(true);
+ await page.getByRole('button',{name:'Add note',exact:true}).click();await page.waitForTimeout(200);
+ let scene=await page.evaluate(()=>window.spike.getScene());const note=scene.find(e=>e.customData?.kind==='note');assert(note);
+ await page.getByRole('tab',{name:'Outline',exact:true}).click();
+ const outline=page.locator('.outline-list button').filter({hasText:'New note'}).first();
+ await outline.focus();await page.keyboard.press('Enter');await page.waitForTimeout(150);
+ await page.locator('#object-label').fill('検証ノート — café 👋');await page.getByRole('button',{name:'Update label',exact:true}).click();await page.waitForTimeout(150);
+ scene=await page.evaluate(()=>window.spike.getScene());assert(scene.some(e=>e.originalText==='検証ノート — café 👋'));
+ check('Keyboard-accessible note creation and Unicode/composed-content rename');
+ await page.getByRole('tab',{name:'Outline',exact:true}).click();
+ const item=page.locator('.outline-list button').filter({hasText:'検証ノート'}).first();await item.focus();await page.keyboard.press('ArrowRight');await page.waitForTimeout(150);
+ const nudged=await page.evaluate(()=>window.spike.getScene());assert.equal(nudged.find(e=>e.id===note.id).x,note.x+1);
+ check('Outline keyboard selection and one-unit nudge');
+ await page.evaluate(id=>window.spike.select([id]),note.id);await page.locator('.canvas .excalidraw').focus();await page.mouse.move(700,450);
+ const count=(await page.evaluate(()=>window.spike.getScene())).length;
+ await page.keyboard.press('Meta+c');await page.waitForTimeout(200);await page.keyboard.press('Meta+v');await page.waitForTimeout(700);
+ assert((await page.evaluate(()=>window.spike.getScene())).length>count);
+ check('Native keyboard clipboard duplicates the selected canvas note');
+ await page.evaluate(()=>window.spike.newBoard('process'));await page.evaluate(()=>window.spike.select(['sku']));
+ const png=path.join(directory,'selection.png');await page.evaluate(file=>window.spike.exportPNG(file,true),png);
+ const bytes=await fs.readFile(png);assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert(bytes.readUInt32BE(16)<1000);
+ check('Selection PNG exports only the selected object and bound text');
+ await page.evaluate(()=>window.spike.select(['sku','range']));await page.getByRole('tab',{name:'Inspector',exact:true}).click();
+ await page.getByRole('button',{name:'Group',exact:true}).click();await page.waitForTimeout(150);
+ let elements=await page.evaluate(()=>window.spike.getScene());const group=elements.find(e=>e.id==='sku').groupIds.at(-1);assert(group);assert(elements.find(e=>e.id==='range').groupIds.includes(group));
+ await page.getByRole('button',{name:'Ungroup',exact:true}).click();await page.waitForTimeout(150);
+ await page.getByRole('button',{name:'Left',exact:true}).click();await page.waitForTimeout(150);
+ elements=await page.evaluate(()=>window.spike.getScene());assert.equal(elements.find(e=>e.id==='sku').x,elements.find(e=>e.id==='range').x);
+ check('Inspector groups, ungroups and aligns selected objects');
+ await page.evaluate(()=>window.spike.newBoard('blank'));await page.getByRole('tab',{name:'Outline',exact:true}).click();
+ await page.getByRole('button',{name:'Add shape',exact:true}).click();await page.waitForTimeout(100);await page.getByRole('tab',{name:'Outline',exact:true}).click();await page.getByRole('button',{name:'Add decision',exact:true}).click();await page.waitForTimeout(100);
+ const shapes=await page.evaluate(()=>window.spike.getScene().filter(e=>['rectangle','diamond'].includes(e.type)).map(e=>e.id));
+ await page.evaluate(ids=>window.spike.select(ids),shapes);await page.getByRole('tab',{name:'Inspector',exact:true}).click();await page.getByRole('button',{name:'Connect →',exact:true}).click();await page.waitForTimeout(100);
+ assert((await page.evaluate(()=>window.spike.getScene())).some(e=>e.type==='arrow'));
+ await page.evaluate(ids=>window.spike.select(ids),shapes);await page.getByRole('button',{name:'Create section from selection',exact:true}).click();await page.waitForTimeout(100);
+ assert((await page.evaluate(()=>window.spike.getScene())).some(e=>e.type==='frame'));
+ check('Keyboard controls connect objects and create named sections');
+ await page.locator('#object-label').fill('Sprint questions');await page.getByRole('button',{name:'Update label',exact:true}).click();await page.waitForTimeout(150);
+ assert((await page.evaluate(()=>window.spike.getScene())).some(e=>e.type==='frame'&&e.name==='Sprint questions'));
+ const named=path.join(directory,'keyboard.visualboard');await page.evaluate(file=>window.spike.save(file),named);
+ await app.evaluate(({BrowserWindow})=>{globalThis.__keyInputs=[];BrowserWindow.getAllWindows()[0].webContents.on('before-input-event',(_event,input)=>globalThis.__keyInputs.push(input));});
+ await page.locator('header input').fill('Keyboard save');await page.keyboard.press('Meta+s');
+ let written=false;for(let attempt=0;attempt<25;attempt++){await page.waitForTimeout(100);if(JSON.parse(await fs.readFile(named,'utf8')).title==='Keyboard save'){written=true;break;}}if(!written){await fs.writeFile(path.join(root,'agents/runs/shortcut-debug.json'),JSON.stringify({inputs:await app.evaluate(()=>globalThis.__keyInputs),status:await page.locator('.status-bar').innerText(),alerts:await page.locator('[role=alert]').allTextContents(),current:await page.evaluate(()=>window.spike.getDocument()),disk:JSON.parse(await fs.readFile(named,'utf8'))},null,2));}
+ assert(written);
+ const canvasBefore=await page.evaluate(()=>window.spike.getScene());
+ await page.locator('header input').focus();await page.keyboard.press('End');await page.keyboard.type(' extra');await page.keyboard.press('Meta+z');await page.waitForTimeout(200);
+ assert.equal(await page.locator('header input').inputValue(),'Keyboard save');assert.deepEqual(await page.evaluate(()=>window.spike.getScene()),canvasBefore);
+ check('Native Save and focused text undo preserve canvas history');
+
+ assert.equal(report.errors.length,0);report.passed=true;await page.screenshot({path:path.join(root,'agents/runs/editor-workspace.png')});
+} catch(error){report.passed=false;report.failure=error.stack;console.error(error);process.exitCode=1;await page?.screenshot({path:path.join(root,'agents/runs/editor-failure.png')}).catch(()=>{});}
+finally {await app.close();await fs.writeFile('agents/runs/editor-smoke.json',JSON.stringify(report,null,2));}

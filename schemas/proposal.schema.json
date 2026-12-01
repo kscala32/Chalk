@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Visual Workspace M2 Proposal",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "boardId", "snapshotId", "baseRevision", "operations"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "$ref": "#/$defs/id" },
+    "boardId": { "$ref": "#/$defs/id" },
+    "snapshotId": { "$ref": "#/$defs/id" },
+    "baseRevision": { "$ref": "#/$defs/id" },
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/add" },
+          { "$ref": "#/$defs/connect" },
+          { "$ref": "#/$defs/rename" },
+          { "$ref": "#/$defs/move" }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "text": { "type": "string", "maxLength": 4000 },
+    "coordinate": { "type": "number", "minimum": -100000, "maximum": 100000 },
+    "dimension": { "type": "number", "minimum": 1, "maximum": 10000 },
+    "add": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "ref", "kind", "x", "y", "width", "height"],
+      "properties": {
+        "type": { "const": "add" },
+        "ref": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["note", "rectangle", "diamond", "ellipse", "text", "frame"] },
+        "text": { "$ref": "#/$defs/text" },
+        "x": { "$ref": "#/$defs/coordinate" },
+        "y": { "$ref": "#/$defs/coordinate" },
+        "width": { "$ref": "#/$defs/dimension" },
+        "height": { "$ref": "#/$defs/dimension" },
+        "color": { "$ref": "#/$defs/text" },
+        "frameRef": { "$ref": "#/$defs/id" }
+      }
+    },
+    "connect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "ref", "from", "to"],
+      "properties": {
+        "type": { "const": "connect" },
+        "ref": { "$ref": "#/$defs/id" },
+        "from": { "$ref": "#/$defs/id" },
+        "to": { "$ref": "#/$defs/id" },
+        "label": { "$ref": "#/$defs/text" }
+      }
+    },
+    "rename": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "text"],
+      "properties": {
+        "type": { "const": "rename" },
+        "id": { "$ref": "#/$defs/id" },
+        "text": { "$ref": "#/$defs/text" }
+      }
+    },
+    "move": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "x", "y"],
+      "properties": {
+        "type": { "const": "move" },
+        "id": { "$ref": "#/$defs/id" },
+        "x": { "$ref": "#/$defs/coordinate" },
+        "y": { "$ref": "#/$defs/coordinate" }
+      }
+    }
+  }
+}

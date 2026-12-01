@@ -1,0 +1,1 @@
+{"compilerOptions":{"target":"ES2022","module":"commonjs","jsx":"react-jsx","strict":false,"esModuleInterop":true,"skipLibCheck":true,"moduleResolution":"node","lib":["ES2022","DOM"],"resolveJsonModule":true},"include":["src/**/*"]}

@@ -10,4 +10,6 @@ describe('Milestone 0 document boundary', () => {
     it('rejects invalid coordinates', () => expect(() => validateBoard({ ...board(), elements: [{ ...shape, x: Infinity }] })).toThrow());
     it('rejects negative dimensions', () => expect(() => validateBoard({ ...board(), elements: [{ ...shape, width: -1 }] })).toThrow());
     it('rejects missing bindings', () => expect(() => validateBoard({ ...board(), elements: [{ ...shape, startBinding: { elementId: 'missing' } }] })).toThrow());
+    it('rejects cyclic frame membership', () => expect(() => validateBoard({ ...board(), elements: [{ ...shape, id: 'a', type: 'frame', frameId: 'b' }, { ...shape, id: 'b', type: 'frame', frameId: 'a' }] })).toThrow('Cyclic'));
+
 });

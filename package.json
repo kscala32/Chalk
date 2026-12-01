@@ -1,0 +1,51 @@
+{
+  "name": "visual-workspace",
+  "productName": "Visual Workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local macOS visual workspace with scoped offline assistant proposals",
+  "author": "Kevin",
+  "license": "MIT",
+  "main": ".webpack/main/index.cjs",
+  "config": {
+    "forge": "./forge.config.js"
+  },
+  "scripts": {
+    "start": "electron-forge start",
+    "package": "electron-forge package --arch=arm64",
+    "make": "electron-forge make --arch=arm64",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "smoke": "node scripts/smoke.mjs",
+    "postpackage": "node scripts/sign.mjs",
+    "prepackage": "node scripts/cache-electron.mjs",
+    "smoke:workspace": "node scripts/workspace-smoke.mjs",
+    "smoke:editor": "node scripts/editor-smoke.mjs",
+    "smoke:ollama": "node scripts/ollama-smoke.mjs"
+  },
+  "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "8.0.1",
+    "@electron-forge/maker-zip": "8.0.1",
+    "@electron-forge/plugin-webpack": "8.0.1",
+    "@electron/get": "5.1.0",
+    "@playwright/test": "1.65.1",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "copy-webpack-plugin": "13.0.1",
+    "css-loader": "7.1.5",
+    "electron": "45.5.0",
+    "node": "24.22.3",
+    "style-loader": "4.0.0",
+    "ts-loader": "9.6.2",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2",
+    "webpack": "5.113.0",
+    "webpack-cli": "6.0.1"
+  }
+}

@@ -1,0 +1,13 @@
+node_modules/
+.webpack/
+out/
+.DS_Store
+agents/runs/
+
+.cache/
+
+# Local attachment export and machine-specific credentials
+/file.txt
+.env
+.env.*
+!.env.example
